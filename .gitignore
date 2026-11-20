@@ -8,3 +8,6 @@ dotfiles/config/tmux/plugins/
 # wholesale), just never committed.
 dotfiles/ai/rules/*.ignore.md
 dotfiles/ai/skills/*.ignore/
+
+# Claude Code downloads account/org skills here (auto-refreshed cache).
+dotfiles/ai/skills/synced/
