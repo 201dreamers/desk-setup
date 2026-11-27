@@ -142,11 +142,11 @@ local function focusNumber(position)
     end
 end
 
--- Clicking a badge opens that exact window; clicking anywhere else in the
--- overlay acts like pressing return/space.
+-- Clicking a badge opens that exact window; clicking outside the switcher
+-- closes it without switching, like escape.
 overlay.onClick(function(target)
     if not target then
-        focusSelected()
+        M.hide()
     elseif target.list == "regular" then
         focusWindow(regularWindows[target.index])
     else
@@ -306,6 +306,15 @@ local function actionFor(key, shift)
     return nil
 end
 
+-- Left/right command key codes, as reported on flagsChanged events.
+local COMMAND_KEYS = { [54] = true, [55] = true }
+
+-- Pressing (not releasing) command acts like return. Opening with cmd-tab
+-- leaves command already held, so its release on its own does nothing.
+local function isCommandPress(event)
+    return COMMAND_KEYS[event:getKeyCode()] and event:getFlags().cmd
+end
+
 local function handleKey(event)
     local action = actionFor(hs.keycodes.map[event:getKeyCode()], event:getFlags().shift)
     if action then
@@ -315,8 +324,18 @@ local function handleKey(event)
     end
 end
 
-keyTap = hs.eventtap.new({ hs.eventtap.event.types.keyDown, hs.eventtap.event.types.keyUp }, function(event)
-    if event:getType() == hs.eventtap.event.types.keyDown then
+local eventTypes = hs.eventtap.event.types
+keyTap = hs.eventtap.new({ eventTypes.keyDown, eventTypes.keyUp, eventTypes.flagsChanged }, function(event)
+    local eventType = event:getType()
+    if eventType == eventTypes.flagsChanged then
+        if isCommandPress(event) then
+            hs.timer.doAfter(0, focusSelected)
+        end
+        -- Modifier changes pass through: swallowing one could leave apps
+        -- thinking a modifier is still held after the switcher closes.
+        return false
+    end
+    if eventType == eventTypes.keyDown then
         handleKey(event)
     end
     -- Swallow everything (keyUp too, and unmapped keys) so nothing reaches

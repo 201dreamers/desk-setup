@@ -24,6 +24,10 @@ local canvas = nil
 local elements = {}
 local notificationCanvas = nil
 local clickHandler = nil
+-- Click id of the backdrop panels and help box: a click on them lands
+-- inside the switcher but on no badge, so it is ignored rather than
+-- treated as a click outside.
+local PANEL_ID = "panel"
 
 local function add(element)
     elements[#elements + 1] = element
@@ -38,13 +42,20 @@ local function ensureCanvas(screenFrame)
         canvas:behavior(hs.canvas.windowBehaviors.canJoinAllSpaces)
         canvas:canvasMouseEvents(false, true, false, false)
         -- Badges and their number circles carry an id "<list>:<index>"
-        -- (see drawBadgeColumn); a click anywhere else reports "_canvas_".
+        -- (see drawBadgeColumn), panels behind them PANEL_ID; a click
+        -- anywhere else (outside the switcher) reports "_canvas_".
         canvas:mouseCallback(function(_, message, id)
             if message ~= "mouseUp" or not clickHandler then
                 return
             end
+            if id == "_canvas_" then
+                clickHandler(nil)
+                return
+            end
             local list, index = tostring(id):match("^(%a+):(%d+)$")
-            clickHandler(list and { list = list, index = tonumber(index) } or nil)
+            if list then
+                clickHandler({ list = list, index = tonumber(index) })
+            end
         end)
         return
     end
@@ -67,9 +78,10 @@ function M.prewarm()
     canvas:minimumTextSize(hs.styledtext.new("prewarm", { font = style.BADGE_FONT }))
 end
 
--- Registers a callback fired on left click anywhere in the overlay. It gets
+-- Registers a callback fired on left click in the overlay. It gets
 -- { list = "regular" | "minimized", index } when a badge (or its number
--- circle) was clicked, or nil for a click anywhere else. Stored
+-- circle) was clicked, or nil for a click outside the switcher's panels.
+-- Clicks on a panel but not on a badge don't fire it. Stored
 -- separately from `canvas` since the canvas itself gets torn down and
 -- created lazily (see ensureCanvas), but the handler should stick around.
 function M.onClick(handler)
@@ -300,9 +312,12 @@ end
 -- only near the very top or bottom, where the fixed-size window would run
 -- past the list's edge, does its slot shift a little to avoid empty rows.
 -- opts = { list, windows, selectedIndex, numberOffset, jumpLabel,
---         maxHeight, glass, numberGlass, textColor }
+--         maxHeight, glass, numberGlass, textColor,
+--         currentIndex, currentGlass, currentTextColor }
 -- (list is "regular" | "minimized", reported back on click)
 -- (numberGlass is optional - number circles fall back to glass)
+-- (currentIndex is optional - the badge drawn greyed out with
+--  currentGlass/currentTextColor, for the window focused before opening)
 -- (see call sites in M.draw for what each field means) - bundled into a table
 -- since several are same-typed neighbors (glass/textColor) that a
 -- positional call could silently transpose.
@@ -353,11 +368,14 @@ local function drawBadgeColumn(layout, panelX, panelY, panelWidth)
     local padding = style.BACKDROP_PADDING
     -- Concentric with the pill badges inside it.
     local panelRadius = style.STRIP_HEIGHT / 2 + padding
-    add(glassRect(
+    local panel = glassRect(
         style.GLASS_BACKDROP,
         { x = panelX, y = panelY, w = panelWidth, h = layout.height },
         { xRadius = panelRadius, yRadius = panelRadius }
-    ))
+    )
+    panel.id = PANEL_ID
+    panel.trackMouseUp = true
+    add(panel)
 
     local x = panelX + padding
     local y = panelY + padding
@@ -368,6 +386,11 @@ local function drawBadgeColumn(layout, panelX, panelY, panelWidth)
     for i = layout.first, layout.last do
         local badge = badges[i]
         local selected = (i == selectedPos)
+        -- The window focused before opening is greyed out (unless it is
+        -- also the selection, which wins), so it reads as "where you are".
+        local current = not selected and badge.originalIndex == opts.currentIndex
+        local glass = current and opts.currentGlass or opts.glass
+        local textColor = current and opts.currentTextColor or opts.textColor
         local badgeRadii = { xRadius = style.STRIP_HEIGHT / 2, yRadius = style.STRIP_HEIGHT / 2 }
         -- Clicks on the circle or badge (or the text/icon on top of them)
         -- come back to the mouse callback with this id.
@@ -376,7 +399,7 @@ local function drawBadgeColumn(layout, panelX, panelY, panelWidth)
         if badge.number then
             local circleY = y + (style.STRIP_HEIGHT - style.STRIP_NUMBER_SIZE) / 2
             local circle = glassRect(
-                opts.numberGlass or opts.glass,
+                current and opts.currentGlass or opts.numberGlass or opts.glass,
                 { x = x, y = circleY, w = style.STRIP_NUMBER_SIZE, h = style.STRIP_NUMBER_SIZE },
                 numberRadii,
                 selected and style.HIGHLIGHT or nil,
@@ -395,7 +418,7 @@ local function drawBadgeColumn(layout, panelX, panelY, panelWidth)
                 },
                 text = hs.styledtext.new(badge.number, {
                     font = style.STRIP_NUMBER_FONT,
-                    color = opts.textColor,
+                    color = textColor,
                     paragraphStyle = { alignment = "center" },
                 }),
             })
@@ -413,7 +436,7 @@ local function drawBadgeColumn(layout, panelX, panelY, panelWidth)
         end
 
         local pill = glassRect(
-            opts.glass,
+            glass,
             { x = badgeX, y = y, w = badge.width, h = style.STRIP_HEIGHT },
             badgeRadii,
             selected and style.HIGHLIGHT or nil,
@@ -433,6 +456,7 @@ local function drawBadgeColumn(layout, panelX, panelY, panelWidth)
                     h = style.STRIP_ICON_SIZE,
                 },
                 image = badge.icon,
+                imageAlpha = current and style.CURRENT_ICON_ALPHA or 1,
             })
         end
 
@@ -446,7 +470,7 @@ local function drawBadgeColumn(layout, panelX, panelY, panelWidth)
             },
             text = hs.styledtext.new(badge.label, {
                 font = STRIP_FONT,
-                color = opts.textColor,
+                color = textColor,
                 paragraphStyle = { alignment = "center" },
             }),
         })
@@ -487,11 +511,14 @@ local function drawHelpBox(screenFrame)
     local boxX = screenFrame.w - style.HELP_MARGIN - style.HELP_WIDTH
     local boxY = screenFrame.h - style.HELP_MARGIN - boxHeight
 
-    add(glassRect(
+    local box = glassRect(
         style.GLASS_PANEL,
         { x = boxX, y = boxY, w = style.HELP_WIDTH, h = boxHeight },
         style.BACKGROUND_RADII
-    ))
+    )
+    box.id = PANEL_ID
+    box.trackMouseUp = true
+    add(box)
 
     local rowY = boxY + style.HELP_PADDING
     for _, row in ipairs(style.HELP_ROWS) do
@@ -560,6 +587,8 @@ function M.draw(state)
         jumpLabel = state.jumpLabel,
         maxHeight = regularMaxHeight,
         glass = style.GLASS_STRIP, numberGlass = style.GLASS_NUMBER, textColor = style.STRIP_TEXT_COLOR,
+        currentIndex = state.currentWindowIndex,
+        currentGlass = style.GLASS_CURRENT, currentTextColor = style.CURRENT_TEXT_COLOR,
     })
 
     local columns = {}

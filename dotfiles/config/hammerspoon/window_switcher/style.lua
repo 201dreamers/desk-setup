@@ -64,6 +64,17 @@ M.GLASS_CHIP = {
     rim = { white = 0.66, alpha = 0.5 },
     rimWidth = 1,
 }
+-- Badge of the window that was focused before the switcher opened: greyed
+-- out (darker, more see-through glass, faded text and icon) so "where you
+-- are" stands apart from where you can go.
+M.GLASS_CURRENT = {
+    top = { white = 0.62, alpha = 0.7 },
+    bottom = { white = 0.55, alpha = 0.66 },
+    rim = { white = 0.5, alpha = 0.5 },
+    rimWidth = 1,
+}
+M.CURRENT_TEXT_COLOR = { white = 0.18, alpha = 0.75 }
+M.CURRENT_ICON_ALPHA = 0.5
 -- Backdrop panel behind each badge column, like the dark smoked glass
 -- behind macOS's own app switcher - darker and more see-through than the
 -- badges so they stand out on top of it.
@@ -152,7 +163,9 @@ M.HELP_ROWS = {
     { "a 1-9, 0", "jump to a#" },
     { "return", "select" },
     { "space", "select" },
+    { "cmd", "select" },
     { "click", "open badge" },
+    { "click out", "cancel" },
     { "esc", "cancel" },
     { "?", "toggle help" },
 }
