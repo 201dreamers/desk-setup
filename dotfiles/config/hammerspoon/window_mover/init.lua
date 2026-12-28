@@ -49,24 +49,42 @@ local function post(eventType, point)
     hs.eventtap.event.newMouseEvent(eventType, point):post()
 end
 
--- Probes outward from top-center for a titlebar spot that isn't an
--- interactive control, so the mouseDown actually starts a window drag
--- instead of clicking a button. Falls back to dead-center if nothing
--- clear is found (or accessibility querying fails).
-local function findGrabPoint(winFrame)
+-- Gap between the green zoom button and the point we grab.
+local ZOOM_BUTTON_GAP = 5
+
+local function isDraggable(systemWide, x, y)
+    local el = systemWide:elementAtPosition(x, y)
+    local role = el and el.AXRole
+    return not role or not INTERACTIVE_ROLES[role]
+end
+
+-- Finds a titlebar spot that isn't an interactive control, so the mouseDown
+-- actually starts a window drag instead of clicking a button. Tries just
+-- right of the zoom button first: apps keep that strip clear, whereas
+-- Chrome's tabs can fill the whole middle of the titlebar. Otherwise probes
+-- outward from top-center, falling back to dead-center if nothing clear is
+-- found (or accessibility querying fails).
+local function findGrabPoint(win)
+    local winFrame = win:frame()
     local y = winFrame.y + 8
     local centerX = winFrame.x + winFrame.w / 2
     local maxRadius = math.min(300, winFrame.w / 2 - 20)
 
     local ok, systemWide = pcall(axuielement.systemWideElement)
     if ok and systemWide then
+        local zoom = win:zoomButtonRect()
+        if zoom then
+            local x, zoomY = zoom.x + zoom.w + ZOOM_BUTTON_GAP, zoom.y + zoom.h / 2
+            if isDraggable(systemWide, x, zoomY) then
+                return hs.geometry.point(x, zoomY)
+            end
+        end
+
         for radius = 0, maxRadius, 20 do
             local signs = radius == 0 and { 1 } or { 1, -1 }
             for _, sign in ipairs(signs) do
                 local x = centerX + sign * radius
-                local el = systemWide:elementAtPosition(x, y)
-                local role = el and el.AXRole
-                if not role or not INTERACTIVE_ROLES[role] then
+                if isDraggable(systemWide, x, y) then
                     return hs.geometry.point(x, y)
                 end
             end
@@ -91,8 +109,7 @@ function M.moveToSpace(targetPos)
         return
     end
 
-    local winFrame = win:frame()
-    local grabPoint = findGrabPoint(winFrame)
+    local grabPoint = findGrabPoint(win)
     local types = hs.eventtap.event.types
 
     post(types.leftMouseDown, grabPoint)
